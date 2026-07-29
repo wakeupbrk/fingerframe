@@ -1,0 +1,9 @@
+mediapipe>=1.0
+opencv-python>=4.9
+numpy>=1.26
+
+# Camera device *names*. Without these the app still runs, it just falls back to
+# bare indices - which means it can no longer tell a real webcam from a virtual
+# one, so pass --camera N yourself.
+pyobjc-framework-AVFoundation ; sys_platform == "darwin"
+pygrabber ; sys_platform == "win32"
