@@ -6,6 +6,22 @@ Hand tracking runs locally on the CPU; no video ever leaves the machine.
 
 Runs on **macOS, Windows and Linux**.
 
+## The effect
+
+Hold up two hands and the region spanned by your fingertips is re-coloured,
+tracking your fingers as you move them:
+
+| | | |
+|---|---|---|
+| ![](docs/effect-1.jpg) | ![](docs/effect-2.jpg) | ![](docs/effect-3.jpg) |
+
+The shape follows the actual fingertip positions, so tilting or skewing your
+hands skews the window with them — it is not an axis-aligned box.
+
+> These three frames are from the reference video that inspired the project,
+> not output from this program — they are here because they show the idea
+> clearly. The contact sheets further down are genuine renders from the code.
+
 ![the eight themes](themes.png)
 
 ## Quick start
@@ -203,6 +219,7 @@ run.sh / run.bat  launchers; create the venv on first run
 requirements.txt  dependencies (camera-name libs are per-platform)
 models/           hand_landmarker.task, downloaded on first run
 captures/         stills and clips you save
+docs/             demo images
 themes.png        contact sheet of all eight themes
 shapes.png        contact sheet of all four shape modes
 ```
