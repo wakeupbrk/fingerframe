@@ -1,228 +1,146 @@
 # FINGERFRAME
 
-Make a shape with your fingers in front of the webcam, and whatever falls inside
-that shape is re-rendered as a thermal camera — or one of seven other looks.
-Hand tracking runs locally on the CPU; no video ever leaves the machine.
-
-Runs on **macOS, Windows and Linux**.
-
-## The effect
-
-Hold up two hands and the region spanned by your fingertips is re-coloured,
-tracking your fingers as you move them:
+Make a shape with your fingers in front of the webcam. Whatever is inside it
+turns into a thermal camera.
 
 | | | |
 |---|---|---|
 | ![](docs/effect-1.jpg) | ![](docs/effect-2.jpg) | ![](docs/effect-3.jpg) |
 
-The shape follows the actual fingertip positions, so tilting or skewing your
-hands skews the window with them — it is not an axis-aligned box.
+*Reference frames from the video this recreates.*
 
-> These three frames are from the reference video that inspired the project,
-> not output from this program — they are here because they show the idea
-> clearly. The contact sheets further down are genuine renders from the code.
+## Run it
 
-![the eight themes](themes.png)
-
-## Quick start
-
-**macOS / Linux**
+**macOS / Linux** — paste this into a terminal:
 
 ```bash
-./run.sh
+git clone https://github.com/wakeupbrk/fingerframe.git && cd fingerframe && ./run.sh
 ```
 
-**Windows**
+**Windows** — paste this into a terminal:
 
 ```bat
-run.bat
+git clone https://github.com/wakeupbrk/fingerframe.git && cd fingerframe && run.bat
 ```
 
-The first run creates a virtualenv, installs the dependencies, and downloads the
-hand-tracking model (~7 MB) from Google's MediaPipe model CDN. After that it
-starts straight up. Press `?` in the window for the key list, `q` to quit.
+That's it. The first run sets everything up by itself — Python environment,
+libraries, and the hand-tracking model. Later runs start immediately.
 
-> **Python 3.12 is required.** MediaPipe publishes no wheels for 3.13+. The
-> launchers pin 3.12 automatically when [uv](https://docs.astral.sh/uv/) or a
-> `python3.12` is on PATH.
+You need **Python** and **git** installed. Nothing else.
 
-## Camera permission
-
-The camera is opened by **the terminal you launch from**, not by the script — so
-that terminal is what needs permission.
-
-| OS | Where |
-|---|---|
-| macOS | System Settings → Privacy & Security → Camera → enable your terminal, then **fully quit it** (⌘Q) and reopen. The grant only applies on a fresh launch. |
-| Windows | Settings → Privacy & security → Camera → allow desktop apps to access your camera. |
-| Linux | Your user must be in the `video` group: `sudo usermod -aG video $USER`, then log out and back in. |
-
-## Which camera?
-
-Virtual webcams — OBS, ManyCam, Snap Camera, NVIDIA Broadcast — register as
-system capture plugins and enumerate **ahead of real hardware**, so plain
-"camera 0" is often a virtual device showing a placeholder rather than your
-webcam. FINGERFRAME reads device names and picks the first real one:
-
-```
-$ ./run.sh --list-cameras
-  [0] OBS Virtual Camera      (virtual)
-  [1] Integrated Webcam       (default)
-  [2] Logitech C920
-```
-
-Override with an index or a name — `--camera 2`, or `--camera logitech` — and
-press **`c`** in the window to cycle devices live, which is the fastest way to
-find the right one.
-
-**Indices are not stable.** They shift as devices appear and disappear: unplug a
-phone or launch a virtual-cam app and everything renumbers. Prefer
-`--camera logitech` over `--camera 2`.
-
-### When the camera won't work
-
-Opening a device proves nothing — one held by another app opens fine and then
-hands over no frames. FINGERFRAME reads a real frame before committing to a
-device, falls through to the next one if that fails, and says what it skipped.
-
-```bash
-./run.sh --probe      # test each real camera, report which deliver frames
-```
-
-If nothing works, it is almost always one of:
-
-- **Another app is holding the camera.** OBS, ManyCam, Snap Camera, Zoom, Teams.
-  Quit them and retry. Some virtual-cam tools run a *background helper* that
-  grabs the physical webcam even when the app itself is closed — on macOS check
-  with `ps aux | grep -iE 'snapcamera|manycam'`. This is why FINGERFRAME never
-  opens a virtual camera on its own; doing so can make it seize the real one.
-- **The terminal lacks camera permission.** See the table above.
-- **A closed laptop lid.** In clamshell mode the built-in camera is off entirely,
-  and only external or virtual cameras will work.
-
-## Making shapes
-
-Press `m` to cycle modes. **`POLY` is the default** — it connects the dots
-between your fingertips.
-
-![the four shape modes](shapes.png)
-
-| Mode | What you get |
-|---|---|
-| **`POLY`** (default) | Connects the dots between every *extended* fingertip, across both hands. Five fingers out gives a pentagon; two hands gives the region your fingers enclose. Curled fingers are excluded, so the shape doesn't collapse when you half-close your hand. |
-| `FRAME` | Two hands each making an "L" — the classic director's viewfinder. The box spans your two L-corners. |
-| `LENS` | One hand: a circle you resize by pinching thumb and index. |
-| `HULL` | The outline of your hand itself becomes the window. |
-
-Press `l` to see the tracked joints: solid yellow dots are extended fingertips
-being used as shape corners, hollow red ones are curled fingers being ignored.
-
-## Precision
-
-Landmarks are filtered with a [One Euro
-filter](https://gery.casiez.net/1euro/) rather than a flat moving average. A
-plain average forces a choice between jitter and lag; One Euro filters hard
-while your hand is still and barely at all while it moves. Measured against the
-exponential average it replaced, on 1 px of simulated tracker noise:
-
-| | jitter, hand still | lag, hand moving |
-|---|---|---|
-| exponential average | 0.44 px | 8.13 px |
-| One Euro | **0.32 px** | **2.56 px** |
-
-Each physical hand keeps its own filter, matched frame to frame by nearest
-centroid rather than by MediaPipe's left/right label — that label flips often
-enough to visibly swap the filters and make the shape lurch.
-
-Mask edges are crisp by default. Press `e` for a soft edge, or set it explicitly
-with `--feather 12`. Tune the filter with `--smooth`: lower is steadier but
-laggier, higher tracks faster but jitters more.
+Then hold up two hands and make a shape with your fingers.
 
 ## Keys
 
-| Key | Action |
+| Key | |
 |---|---|
-| `n` / `p` | next / previous theme |
-| `1`–`8` | jump straight to a theme |
-| `m` | cycle shape mode: poly → frame → lens → hull |
-| `f` | freeze the window in place (drop your hands, it stays) |
-| `i` | invert — theme everything *outside* the shape instead |
-| `[` / `]` | shrink / grow the window |
-| `c` | switch to the next camera |
-| `e` | crisp / soft mask edge |
-| `l` | show tracked joints |
-| `s` | save a still to `captures/` |
-| `v` | start / stop recording to `captures/` |
-| `h` | hide the bottom bar |
-| `?` | key list, in-window |
-| `q` / `esc` | quit |
+| `n` `p` | next / previous filter |
+| `1`–`8` | pick a filter |
+| **`r`** | **auto-cycle the filters** |
+| `0` | show a picture instead (drop images in `assets/`) |
+| `c` | **pick your camera** — phone, webcam, anything |
+| `m` | shape: fingertips → frame → circle → hand outline |
+| `f` | freeze the shape in place |
+| `i` | invert — filter everything *outside* the shape |
+| `s` | save a photo · `v` record video |
+| `?` | show all keys · `q` quit |
 
-## Themes
+## Filters
 
 `THERMAL` · `IRONBOW` · `NIGHT VISION` · `PREDATOR` · `X-RAY` · `NEON EDGE` ·
 `SPECTRUM` · `ICE`
 
-Contrast is equalised over the windowed region only, so the effect stays punchy
-as you move the frame around a scene rather than washing out.
+![](themes.png)
 
-## Options
+## Using your phone as the camera
 
-```
---camera IDX|NAME index or name substring; default skips virtual cameras
---list-cameras    show every camera device and exit
---probe           open each real camera in turn, report which deliver frames
---probe-all       probe virtual cameras too (may seize the real webcam)
---width --height  capture size (default 1280x720)
---theme 1-8       theme to start on
---shape MODE      poly | frame | lens | hull   (default poly)
---smooth N        One Euro cutoff scale; lower = steadier, higher = snappier
---feather N       mask edge softness in px; 0 crisp, -1 auto
---hold N          frames to keep the window after losing your hands
---no-mirror       don't flip the image
---no-hud          start with the bottom bar hidden
---selftest        render every theme and shape to PNG; no camera needed
---verbose         show MediaPipe's startup logging
+Press **`c`** and pick it from the list. That's the only place to choose —
+macOS has no system-wide camera setting, so every app picks its own.
+
+For an iPhone: same Apple ID, Wi-Fi and Bluetooth on, phone locked and propped
+up nearby. It appears in the list as *iPhone Camera*. Press `r` inside the
+picker to rescan if it isn't there yet.
+
+## If the camera doesn't work
+
+```bash
+./run.sh --probe
 ```
 
-## Performance
+That tests each camera and tells you which ones work. Usually the fix is
+quitting whatever else has the camera — OBS, ManyCam, Snap Camera, Zoom — or
+allowing camera access for your terminal in your system privacy settings.
 
-Measured on an Apple M1 Pro, CPU only, via `./run.sh --selftest`:
+<details>
+<summary>Shape modes</summary>
 
-- hand inference: **~14 ms/frame** at 720p
-- theme rendering: **2–4 ms/frame**
+![](shapes.png)
 
-The tracker is not the bottleneck; you should be capture-limited at 30 fps.
-Inference cost is independent of capture resolution because MediaPipe rescales
-internally.
+Press `m` to cycle:
 
-## Notes for anyone reading the source
+- **fingertips** (default) — connects your extended fingertips. Curled fingers
+  are ignored, so the shape doesn't collapse when you half-close your hand.
+- **frame** — two hands making "L"s, like a director's viewfinder.
+- **circle** — one hand, pinch to resize.
+- **hand outline** — the silhouette of your hand becomes the window.
 
-- **MediaPipe 1.0 removed the old `mp.solutions.hands` API.** This uses the
-  Tasks API (`HandLandmarker`), which needs a `.task` model file — downloaded on
-  first run. Tutorials using `mp.solutions` will not work against 1.0.
-- **Two sources of terminal noise are suppressed, both narrowly.** MediaPipe
-  writes startup chatter to fd 2 and ignores every `GLOG_*` variable, so that fd
-  is swallowed during setup only — and replayed if setup fails, so real errors
-  are never hidden (`--verbose` keeps it). Separately, macOS virtual-cam plugins
-  dump a device inventory to *stdout* from a background thread, so fd 1 runs
-  through a line filter that drops only those lines.
-- **Themes are applied to the mask's bounding box, not the whole frame**, which
-  is both faster and why local contrast tracks the window.
-- `--selftest` renders every theme and shape mode to PNG without a camera, and
-  benchmarks inference. Useful for checking a change on a machine with no webcam.
+</details>
 
-## Layout
+<details>
+<summary>Options</summary>
 
 ```
-fingerframe.py    the whole program
-run.sh / run.bat  launchers; create the venv on first run
-requirements.txt  dependencies (camera-name libs are per-platform)
-models/           hand_landmarker.task, downloaded on first run
-captures/         stills and clips you save
-docs/             demo images
-themes.png        contact sheet of all eight themes
-shapes.png        contact sheet of all four shape modes
+--camera IDX|NAME  pick a camera by number or name, e.g. --camera iphone
+--list-cameras     list cameras and exit
+--probe            test which cameras actually work
+--width --height   capture size (default 1920x1080)
+--theme 1-8        filter to start on
+--shape MODE       poly | frame | lens | hull
+--smooth N         tracking: lower = steadier, higher = snappier
+--feather N        soften the shape edge, in pixels
+--photo PATH       extra image for photo mode
+--selftest         render everything to PNG without a camera
 ```
+
+</details>
+
+<details>
+<summary>How it works</summary>
+
+MediaPipe tracks 21 points per hand. The extended fingertips become the corners
+of a polygon, that polygon becomes a mask, and the filter is applied only inside
+it — on the mask's bounding box, so cost scales with the shape, not the frame.
+
+**Denoising happens across time, not within a frame.** Sensor noise is
+independent frame to frame but the scene is not, so averaging successive frames
+removes grain that no spatial filter can touch without destroying real detail.
+Measured against a clean reference, a bilateral filter scored *worse* than the
+untouched noisy frame; temporal averaging came out 2.7× cleaner. The blend rate
+rises where the picture changes, so moving subjects stay sharp and leave no
+trail — and the motion test needs a deadzone, or the noise itself reads as
+motion and the whole thing stops working.
+
+**Black and white points are held steady over time.** Recomputing them per
+frame is what makes colours crawl and pulse, because the histogram inside a
+moving shape changes constantly. Easing the endpoints instead cut frame-to-frame
+colour instability by 3.2×.
+
+Hand landmarks are filtered with a [One Euro
+filter](https://gery.casiez.net/1euro/), which filters hard while your hand is
+still and barely at all while it moves — 0.32 px jitter versus 0.44 px, at a
+third of the lag of a plain moving average. Each hand keeps its own filter,
+matched by nearest centroid rather than MediaPipe's left/right label, which
+flips often enough to visibly swap them.
+
+Palettes are traced from real thermal-camera output. The mid-tones are what
+sell them: a black-to-white ramp tinted orange reads as a colour filter, while
+the purple → magenta → amber transit through the middle is what makes ironbow
+look like an actual sensor.
+
+On an M1 Pro: ~14 ms hand tracking, 3–8 ms per filter, CPU only. Nothing is
+uploaded anywhere; it all runs locally.
+
+</details>
 
 ## License
 
