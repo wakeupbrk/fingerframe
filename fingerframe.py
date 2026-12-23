@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -182,24 +183,33 @@ class TemporalDenoiser:
     The blend rate rises when the picture changes, so moving subjects stay
     sharp and leave no trail. The motion test has a deadzone, because without
     one the noise itself reads as motion and the whole thing stops working.
+
+    Only the box is ever updated, so the average is only valid where the
+    previous frame's box was. Anything the shape newly uncovers starts from the
+    current frame - otherwise long-gone video fades back in as a ghost.
     """
 
     def __init__(self, base_alpha: float = 0.22, deadzone: float = 14.0):
         self.base_alpha = base_alpha
         self.deadzone = deadzone
         self.acc: np.ndarray | None = None
+        self.box: tuple[int, int, int, int] | None = None
 
     def reset(self) -> None:
-        self.acc = None
+        """Forget the history. Call this whenever a frame is skipped."""
+        self.box = None
 
     def apply(self, frame: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
         if self.acc is None or self.acc.shape != frame.shape:
-            self.acc = frame.astype(np.float32)
+            self.acc = np.empty(frame.shape, np.float32)
+            self.box = None
         x0, y0, x1, y1 = box
         cur = frame[y0:y1, x0:x1]
         prev = self.acc[y0:y1, x0:x1]
         if cur.size == 0:
             return cur
+        self._seed_uncovered(cur, prev, box)
+        self.box = box
 
         # global motion estimate, measured small - we only need one number
         small = (max(cur.shape[1] // 4, 8), max(cur.shape[0] // 4, 8))
@@ -212,6 +222,22 @@ class TemporalDenoiser:
         out = cv2.addWeighted(cur.astype(np.float32), alpha, prev, 1.0 - alpha, 0.0)
         self.acc[y0:y1, x0:x1] = out
         return cv2.convertScaleAbs(out)
+
+    def _seed_uncovered(self, cur: np.ndarray, prev: np.ndarray,
+                        box: tuple[int, int, int, int]) -> None:
+        """Copy the current frame into the parts of box the last one missed."""
+        x0, y0, x1, y1 = box
+        ox0, oy0, ox1, oy1 = self.box or (0, 0, 0, 0)
+        # the overlap with the last box, relative to this one
+        left, right = max(ox0 - x0, 0), min(ox1, x1) - x0
+        top, bottom = max(oy0 - y0, 0), min(oy1, y1) - y0
+        if left >= right or top >= bottom:
+            prev[:] = cur
+            return
+        prev[:top] = cur[:top]
+        prev[bottom:] = cur[bottom:]
+        prev[top:bottom, :left] = cur[top:bottom, :left]
+        prev[top:bottom, right:] = cur[top:bottom, right:]
 
 
 class ToneMapper:
@@ -931,12 +957,21 @@ def build_landmarker(quiet: bool = True):
 
 
 def ensure_model() -> None:
-    if MODEL_PATH.exists():
+    # A .task file is a zip, whose index comes last - so this also catches a
+    # model cut short by an interrupted download.
+    if zipfile.is_zipfile(MODEL_PATH):
         return
     import urllib.request
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     print(f"first run: downloading hand model -> {MODEL_PATH}")
-    urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+    part = MODEL_PATH.with_suffix(".part")
+    try:
+        urllib.request.urlretrieve(MODEL_URL, part)
+        if not zipfile.is_zipfile(part):
+            sys.exit("the hand model did not download properly - try again")
+        os.replace(part, MODEL_PATH)
+    finally:
+        part.unlink(missing_ok=True)
     print("done.")
 
 
@@ -1216,6 +1251,7 @@ def run(args) -> None:
     fps, t_prev = 0.0, time.monotonic()
     last_switch = t_prev
     writer: cv2.VideoWriter | None = None
+    rec_size = (0, 0)
     blank_frames = 0
 
     print("camera up - press ? in the window for keys, q to quit")
@@ -1265,24 +1301,34 @@ def run(args) -> None:
                 st.theme_idx = (st.theme_idx + 1) % len(THEMES)
             theme = (photo_theme(*photos[st.photo_idx])
                      if 0 <= st.photo_idx < len(photos) else THEMES[st.theme_idx])
-            if shape is not None:
-                mask = build_mask(shape, w, h, st.pad, st.feather)
-                if mask is not None:
-                    if st.invert:
-                        mask = 255 - mask
-                    frame = composite(frame, mask, theme, denoiser=denoiser)
+            mask = (build_mask(shape, w, h, st.pad, st.feather)
+                    if shape is not None else None)
+            if mask is not None:
+                if st.invert:
+                    mask = 255 - mask
+                frame = composite(frame, mask, theme, denoiser=denoiser)
+            else:
+                denoiser.reset()        # its history stops being current here
 
             if st.show_skeleton:
                 draw_skeleton(frame, hands)
 
             fps = 0.9 * fps + 0.1 / max(now - t_prev, 1e-6)
             t_prev = now
+
+            clean = frame.copy()        # what gets saved: no bar, help or menu
+            if writer is not None:
+                if (w, h) == rec_size:
+                    writer.write(clean)
+                else:                   # OpenCV silently drops other sizes
+                    writer.release()
+                    writer = None
+                    st.recording = False
+                    print("recording stopped - the new camera's size differs")
+
             if st.cam_menu:
                 draw_camera_menu(frame, cams, cam_idx)
             draw_hud(frame, st, fps, bool(hands), cam_name)
-
-            if writer is not None:
-                writer.write(frame)
 
             cv2.imshow(win, frame)
             key = cv2.waitKey(1) & 0xFF
@@ -1367,7 +1413,7 @@ def run(args) -> None:
             elif key == ord("s"):
                 CAPTURE_DIR.mkdir(exist_ok=True)
                 p = CAPTURE_DIR / f"shot_{datetime.now():%Y%m%d_%H%M%S}.png"
-                cv2.imwrite(str(p), frame)
+                cv2.imwrite(str(p), clean)
                 print(f"saved {p}")
             elif key == ord("v"):
                 if writer is None:
@@ -1376,6 +1422,7 @@ def run(args) -> None:
                     writer = cv2.VideoWriter(
                         str(p), cv2.VideoWriter_fourcc(*"mp4v"),
                         max(fps, 10.0), (w, h))
+                    rec_size = (w, h)
                     st.recording = True
                     print(f"recording -> {p}")
                 else:
@@ -1426,6 +1473,21 @@ def selftest() -> int:
     out = HERE / "themes.png"
     cv2.imwrite(str(out), sheet)
     print(f"contact sheet -> {out}")
+
+    print("denoiser ->")
+    # an object leaves while the shape is elsewhere; it must not reappear
+    before = np.full((200, 400, 3), 60, np.uint8)
+    before[50:150, 220:300] = 230
+    after = np.full_like(before, 60)
+    dn = TemporalDenoiser()
+    dn.apply(before, (0, 0, 400, 200))
+    dn.apply(after, (0, 0, 200, 200))
+    ghost = int(dn.apply(after, (100, 0, 400, 200)).max()) - 60
+    dn.apply(before, (0, 0, 400, 200))
+    dn.reset()                                 # as when the hands go away
+    ghost = max(ghost, int(dn.apply(after, (0, 0, 400, 200)).max()) - 60)
+    print(f"  ghosting {ghost}")
+    assert ghost == 0
 
     print("shapes ->")
     one = [DEMO_HAND]
